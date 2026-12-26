@@ -20,16 +20,38 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: gamedeck-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Set up release signing from secrets
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Release signing configured from secrets"
+          else
+            echo "No release secrets configured; falling back to debug signing"
+          fi
 
       - name: Validate ephemeral inputs
         shell: bash
@@ -64,35 +86,23 @@ jobs:
           ASSET: ${{ inputs.asset }}
         run: |
           set -euo pipefail
-          unzip -l "ephemeral/$ASSET" | grep -Ei '\.(jks|keystore)$|keystore\.properties|credentials' && {
+          if unzip -l "ephemeral/$ASSET" | grep -Ei '\.(jks|keystore)$|keystore\.properties|credentials'; then
             echo "::error::source ZIP contains signing material; refusing to build"
             exit 1
-          } || true
+          fi
           unzip -o "ephemeral/$ASSET" -d .
-          find . -path ./ephemeral -prune -o \( -name "*.jks" -o -name "keystore.properties" \) -print | grep . && {
+          if find . -path ./ephemeral -prune -o \( -name "*.jks" -o -name "keystore.properties" \) -print | grep .; then
             echo "::error::signing material found after unpack"
             exit 1
-          } || true
+          fi
 
-      - name: Set up release signing from secrets
+      - name: Delete ephemeral draft release
         shell: bash
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          set -euo pipefail
-          if [ -n "${KEYSTORE_B64:-}" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "Release signing configured from secrets"
-          else
-            echo "No release secrets configured; falling back to debug signing"
-          fi
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || echo "Draft release cleanup skipped"
 
       - name: Build Rust native library (rpm-native)
         shell: bash
@@ -123,12 +133,17 @@ jobs:
           APP_VERSION_CODE: ${{ inputs.version_code }}
         run: gradle testDebugUnitTest lintDebug --no-daemon
 
-      - name: Build ARM64 release APK
+      - name: Build ARM64 debug APK
+        env:
+          APP_VERSION_CODE: ${{ inputs.version_code }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Build installable ARM64 release APK
         env:
           APP_VERSION_CODE: ${{ inputs.version_code }}
         run: gradle assembleRelease --no-daemon
 
-      - name: Verify APK
+      - name: Verify release APK, ABI target and signature
         shell: bash
         run: |
           set -euo pipefail
@@ -138,22 +153,58 @@ jobs:
           "$APKSIGNER" verify "$APK"
           AAPT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt"
           "$AAPT" dump badging "$APK" | grep -q "package: name='com.rocket.gamespace'"
+          unzip -Z1 "$APK" | awk -F/ '/^lib\// {print $2}' | sort -u > app/build/outputs/apk/release/native-abis.txt
+          if grep -Ev '^(arm64-v8a)?$' app/build/outputs/apk/release/native-abis.txt; then
+            echo "::error::Unexpected native ABI in ARM64 APK"
+            exit 1
+          fi
+          if grep -q '^lib/' <(unzip -Z1 "$APK") && ! grep -qx 'arm64-v8a' app/build/outputs/apk/release/native-abis.txt; then
+            echo "::error::Native libraries exist but arm64-v8a is missing"
+            exit 1
+          fi
           sha256sum "$APK" > "$APK.sha256"
 
-      - name: Upload APK artifact
+      - name: Upload installable ARM64 release APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ephemeral-apk
+          name: rocket-game-space-arm64-v8a-release
           path: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/release/app-release.apk.sha256
-          retention-days: 3
+            app/build/outputs/apk/release/native-abis.txt
+          retention-days: 14
 
-      - name: Delete ephemeral draft release
-        if: always()
+      - name: Upload ARM64 debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rocket-game-space-arm64-v8a-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  cleanup-runs:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Delete workflow runs beyond the 3 most recent
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
         run: |
-          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || echo "Draft release cleanup skipped"
+          set -euo pipefail
+          run_ids="$(gh run list --limit 200 --workflow "${{ github.workflow }}" --repo "${{ github.repository }}" --json databaseId --jq '.[].databaseId')"
+          deleted=0
+          count=0
+          while IFS= read -r run_id; do
+            if [ -z "$run_id" ]; then
+              continue
+            fi
+            count=$((count + 1))
+            if [ "$count" -gt 3 ]; then
+              gh run delete "$run_id" --repo "${{ github.repository }}" && deleted=$((deleted + 1)) || true
+            fi
+          done <<< "$run_ids"
+          echo "Deleted $deleted workflow run(s); keeping the 3 most recent."
