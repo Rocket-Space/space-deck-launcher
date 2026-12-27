@@ -166,22 +166,15 @@ jobs:
           fi
           sha256sum "$APK" > "$APK.sha256"
 
-      - name: Upload installable ARM64 release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rocket-game-space-arm64-v8a-release
-          path: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/apk/release/app-release.apk.sha256
-            app/build/outputs/apk/release/native-abis.txt
-          retention-days: 14
-
-      - name: Upload ARM64 debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rocket-game-space-arm64-v8a-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
+      - name: Publish APK to ephemeral draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          gh release delete ephemeral-latest --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create ephemeral-latest --repo "${{ github.repository }}" --draft --title "Ephemeral APK" --notes "Built from a temporary source ZIP by the ephemeral workflow." "$APK" "$APK.sha256"
 
   cleanup-runs:
     needs: build
