@@ -12,7 +12,12 @@ on:
         required: true
         type: string
       version_code:
-        description: "Optional APK versionCode override (defaults to commit count)"
+        description: "Optional APK versionCode override"
+        required: false
+        type: string
+        default: ""
+      version_name:
+        description: "APK versionName (from version.txt)"
         required: false
         type: string
         default: ""
@@ -133,16 +138,19 @@ jobs:
       - name: Run unit tests and lint
         env:
           APP_VERSION_CODE: ${{ inputs.version_code }}
+          APP_VERSION_NAME: ${{ inputs.version_name }}
         run: gradle testDebugUnitTest lintDebug --no-daemon
 
       - name: Build ARM64 debug APK
         env:
           APP_VERSION_CODE: ${{ inputs.version_code }}
+          APP_VERSION_NAME: ${{ inputs.version_name }}
         run: gradle assembleDebug --no-daemon
 
       - name: Build installable ARM64 release APK
         env:
           APP_VERSION_CODE: ${{ inputs.version_code }}
+          APP_VERSION_NAME: ${{ inputs.version_name }}
         run: gradle assembleRelease --no-daemon
 
       - name: Verify release APK, ABI target and signature
