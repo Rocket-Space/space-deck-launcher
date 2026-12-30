@@ -54,6 +54,12 @@ jobs:
         run: |
           set -euo pipefail
           PIPE="$(find work -name '*.pipe' | head -n 1)"
+          PIPE_DIR="$(dirname "$PIPE")"
+          if [ -f "$PIPE_DIR/gen_texture.py" ]; then
+            pip install --quiet pillow
+            (cd "$PIPE_DIR" && python3 gen_texture.py)
+            cp "$PIPE_DIR/circuits.png" ./circuits.png || true
+          fi
           ./bob eval "$PIPE"
           ./bob eval -q --preview --render preview.png "$PIPE"
           ls -la preview.png
