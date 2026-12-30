@@ -1,0 +1,58 @@
+name: Ephemeral Frame Extract
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Draft release tag holding the media ZIP (eph-...)"
+        required: true
+        type: string
+      asset:
+        description: "ZIP asset file name inside the draft release"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download media ZIP from draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "$ASSET" --dir work
+          unzip -o "work/$ASSET" -d work
+          find work -type f -name "*.mp4" -print
+
+      - name: Delete ephemeral draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || echo "Draft release cleanup skipped"
+
+      - name: Extract frames
+        shell: bash
+        run: |
+          set -euo pipefail
+          MP4="$(find work -name '*.mp4' | head -n 1)"
+          mkdir -p frames
+          for T in 1 4 8 14; do ffmpeg -loglevel error -ss "$T" -i "$MP4" -frames:v 1 "frames/frame-$T.png"; done
+          ffprobe -v error -show_entries format=duration:stream=width,height,r_frame_rate -of default=noprint_wrappers=1 "$MP4" > frames/info.txt || true
+          ls -la frames
+
+      - name: Upload frames artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cortana-stock-frames
+          path: frames
