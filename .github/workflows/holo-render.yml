@@ -1,0 +1,98 @@
+name: Ephemeral Hologram Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Draft release tag holding the capture ZIP (eph-...)"
+        required: true
+        type: string
+      asset:
+        description: "ZIP asset file name inside the draft release"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Bob
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o bob "https://github.com/Bndrwe/bob/releases/download/v1.4/bob-linux-x86_64"
+          chmod +x bob
+          ./bob --version
+
+      - name: Download capture ZIP from draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "$ASSET" --dir work
+          unzip -o "work/$ASSET" -d work
+          find work -type f | sort
+
+      - name: Delete ephemeral draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || echo "Draft release cleanup skipped"
+
+      - name: Build GLB model with Bob
+        shell: bash
+        run: |
+          set -euo pipefail
+          pip install --quiet pillow
+          (cd work && python3 gen_texture.py)
+          (cd work && ../bob eval -q --scene --out cortana.glb cortana.pipe)
+          ls -lh work/cortana.glb
+
+      - name: Prepare web capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p web
+          cp work/index.html work/tripo-hologram.js work/cortana.glb web/
+          (cd work && npm install --silent)
+          for c in google-chrome google-chrome-stable chromium chromium-browser; do
+            if command -v "$c" >/dev/null 2>&1; then echo "CHROME_BIN=$(command -v $c)" >> "$GITHUB_ENV"; break; fi
+          done
+          cat "$GITHUB_ENV" | tail -n 2
+
+      - name: Capture hologram frames
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8123 --directory web >/dev/null 2>&1 &
+          sleep 2
+          (cd work && node capture.mjs)
+          ls -la work/preview-*.png | head
+
+      - name: Encode animated WebP
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -y -loglevel error -framerate 30 -i work/frames/f-%03d.png -vf scale=540:960 -c:v libwebp_anim -lossless 0 -q 82 -loop 0 cortana-holo.webp
+          ls -lh cortana-holo.webp work/preview-*.png
+
+      - name: Upload hologram output artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cortana-holo-output
+          path: |
+            cortana-holo.webp
+            work/preview-mid.png
+            work/preview-final.png
