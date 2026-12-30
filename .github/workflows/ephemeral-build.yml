@@ -145,12 +145,16 @@ jobs:
         env:
           APP_VERSION_CODE: ${{ inputs.version_code }}
           APP_VERSION_NAME: ${{ inputs.version_name }}
+          LOG_ENDPOINT_URL: ${{ secrets.LOG_ENDPOINT_URL }}
+          LOG_APP_SECRET: ${{ secrets.LOG_APP_SECRET }}
         run: gradle assembleDebug --no-daemon
 
       - name: Build installable ARM64 release APK
         env:
           APP_VERSION_CODE: ${{ inputs.version_code }}
           APP_VERSION_NAME: ${{ inputs.version_name }}
+          LOG_ENDPOINT_URL: ${{ secrets.LOG_ENDPOINT_URL }}
+          LOG_APP_SECRET: ${{ secrets.LOG_APP_SECRET }}
         run: gradle assembleRelease --no-daemon
 
       - name: Verify release APK, ABI target and signature
