@@ -54,8 +54,8 @@ jobs:
         run: |
           set -euo pipefail
           PIPE="$(find work -name '*.pipe' | head -n 1)"
-          ../bob eval "$PIPE"
-          ../bob eval -q --preview --render preview.png "$PIPE"
+          ./bob eval "$PIPE"
+          ./bob eval -q --preview --render preview.png "$PIPE"
           ls -la preview.png
 
       - name: Upload preview artifact
