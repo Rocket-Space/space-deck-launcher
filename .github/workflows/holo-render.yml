@@ -53,9 +53,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pip install --quiet pillow
-          (cd work && python3 gen_texture.py)
-          (cd work && ../bob eval -q --scene --out cortana.glb cortana.pipe)
+          if [ -f work/cortana.glb ]; then
+            echo "using supplied cortana.glb"
+          else
+            pip install --quiet pillow
+            (cd work && python3 gen_texture.py)
+            (cd work && ../bob eval -q --scene --out cortana.glb cortana.pipe)
+          fi
           ls -lh work/cortana.glb
 
       - name: Prepare web capture
