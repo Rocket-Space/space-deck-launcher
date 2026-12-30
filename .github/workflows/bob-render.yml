@@ -1,0 +1,65 @@
+name: Ephemeral Bob Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Draft release tag holding the pipe ZIP (eph-...)"
+        required: true
+        type: string
+      asset:
+        description: "ZIP asset file name inside the draft release"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Bob
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o bob "https://github.com/Bndrwe/bob/releases/download/v1.4/bob-linux-x86_64"
+          chmod +x bob
+          ./bob --version
+
+      - name: Download pipe ZIP from draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "$ASSET" --dir work
+          unzip -o "work/$ASSET" -d work
+          find work -name "*.pipe" -print
+
+      - name: Delete ephemeral draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || echo "Draft release cleanup skipped"
+
+      - name: Render preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIPE="$(find work -name '*.pipe' | head -n 1)"
+          ../bob eval "$PIPE"
+          ../bob eval -q --preview --render preview.png "$PIPE"
+          ls -la preview.png
+
+      - name: Upload preview artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b546449e92b4886f43607fa02
+        with:
+          name: cortana-preview
+          path: preview.png
