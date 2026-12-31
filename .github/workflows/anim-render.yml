@@ -36,6 +36,11 @@ on:
         required: false
         default: "dark"
         type: string
+      orbit:
+        description: "Final mode: full 360 turntable (1 or 0)"
+        required: false
+        default: "1"
+        type: string
 
 permissions:
   contents: write
@@ -95,7 +100,7 @@ jobs:
           set -euo pipefail
           python3 -m http.server 8123 --directory web >/dev/null 2>&1 &
           sleep 2
-          (cd work && node capture.mjs final "${{ inputs.anim }}" "${{ inputs.seconds }}" "${{ inputs.fps }}")
+          (cd work && node capture.mjs final "${{ inputs.anim }}" "${{ inputs.seconds }}" "${{ inputs.fps }}" "${{ inputs.orbit }}")
           ls -la work/preview-*.png
 
       - name: Install tools
