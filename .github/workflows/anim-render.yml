@@ -41,6 +41,21 @@ on:
         required: false
         default: "1"
         type: string
+      width:
+        description: "Final WebP width"
+        required: false
+        default: "540"
+        type: string
+      height:
+        description: "Final WebP height"
+        required: false
+        default: "960"
+        type: string
+      quality:
+        description: "Final WebP quality (0-100)"
+        required: false
+        default: "82"
+        type: string
 
 permissions:
   contents: write
@@ -149,7 +164,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ffmpeg -y -loglevel error -framerate "${{ inputs.fps }}" -i work/frames/f-%03d.png -c:v libwebp_anim -lossless 0 -q 82 -loop 0 albedo-anim.webp
+          ffmpeg -y -loglevel error -framerate "${{ inputs.fps }}" -i work/frames/f-%03d.png -vf "scale=${{ inputs.width }}:${{ inputs.height }}:flags=lanczos" -c:v libwebp_anim -lossless 0 -q "${{ inputs.quality }}" -loop 0 albedo-anim.webp
           ls -lh albedo-anim.webp work/preview-*.png
 
       - name: Upload render output artifact
