@@ -117,7 +117,7 @@ jobs:
           import glob, os
           from PIL import Image
           bgmode = os.environ.get('BG', 'dark')
-          for name in ['idle', 'walk', 'wave_goodbye_01']:
+          for name in ['idle', 'walk', 'wave_goodbye_01', 'yaw']:
               files = sorted(glob.glob(f'work/preview-{name}-*.png'))
               if not files:
                   continue
