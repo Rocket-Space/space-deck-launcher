@@ -1,0 +1,158 @@
+name: Ephemeral Animation Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Draft release tag holding the capture ZIP (eph-...)"
+        required: true
+        type: string
+      asset:
+        description: "ZIP asset file name inside the draft release"
+        required: true
+        type: string
+      mode:
+        description: "preview or final"
+        required: true
+        default: "preview"
+        type: string
+      anim:
+        description: "Animation name for final mode (idle, walk, wave_goodbye_01)"
+        required: false
+        default: "idle"
+        type: string
+      seconds:
+        description: "Final duration in seconds"
+        required: false
+        default: "6"
+        type: string
+      fps:
+        description: "Frames per second"
+        required: false
+        default: "30"
+        type: string
+      bg:
+        description: "Background for preview sheets: dark or checker"
+        required: false
+        default: "dark"
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download capture ZIP from draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "$ASSET" --dir work
+          unzip -o "work/$ASSET" -d work
+          find work -type f | sort
+
+      - name: Delete ephemeral draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || echo "Draft release cleanup skipped"
+
+      - name: Prepare web capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p web
+          cp work/index.html work/albedo.glb web/
+          (cd work && npm install --silent)
+          for c in google-chrome google-chrome-stable chromium chromium-browser; do
+            if command -v "$c" >/dev/null 2>&1; then echo "CHROME_BIN=$(command -v $c)" >> "$GITHUB_ENV"; break; fi
+          done
+          cat "$GITHUB_ENV" | tail -n 2
+
+      - name: Capture previews
+        if: inputs.mode == 'preview'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8123 --directory web >/dev/null 2>&1 &
+          sleep 2
+          (cd work && node capture.mjs preview)
+          ls -la work/preview-*.png | head
+
+      - name: Capture final frames
+        if: inputs.mode == 'final'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8123 --directory web >/dev/null 2>&1 &
+          sleep 2
+          (cd work && node capture.mjs final "${{ inputs.anim }}" "${{ inputs.seconds }}" "${{ inputs.fps }}")
+          ls -la work/preview-*.png
+
+      - name: Install tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet pillow
+
+      - name: Build preview sheets
+        if: inputs.mode == 'preview'
+        shell: bash
+        env:
+          BG: ${{ inputs.bg }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, os
+          from PIL import Image
+          bgmode = os.environ.get('BG', 'dark')
+          for name in ['idle', 'walk', 'wave_goodbye_01']:
+              files = sorted(glob.glob(f'work/preview-{name}-*.png'))
+              if not files:
+                  continue
+              ims = [Image.open(f).convert('RGBA') for f in files]
+              tw, th = 270, 480
+              sheet = Image.new('RGB', (tw * len(ims), th), (18, 14, 32) if bgmode == 'dark' else (90, 90, 90))
+              for i, im in enumerate(ims):
+                  im = im.resize((tw, th))
+                  if bgmode == 'checker':
+                      for y in range(0, th, 24):
+                          for x in range(0, tw, 24):
+                              c = (120, 120, 120) if ((x // 24 + y // 24) % 2 == 0) else (80, 80, 80)
+                              sheet.paste(c, (i * tw + x, y, i * tw + min(x + 24, tw), min(y + 24, th)))
+                  sheet.paste(im, (i * tw, 0), im)
+              out = f'work/sheet-{name}.png'
+              sheet.save(out)
+              print('sheet', out, sheet.size)
+          alpha = Image.open(sorted(glob.glob('work/preview-idle-*.png'))[0])
+          print('corner alpha', alpha.getpixel((5, 5))[3], 'center alpha', alpha.getpixel((270, 480))[3])
+          PY
+
+      - name: Encode animated WebP
+        if: inputs.mode == 'final'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ffmpeg -y -loglevel error -framerate "${{ inputs.fps }}" -i work/frames/f-%03d.png -c:v libwebp_anim -lossless 0 -q 82 -loop 0 albedo-anim.webp
+          ls -lh albedo-anim.webp work/preview-*.png
+
+      - name: Upload render output artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: albedo-anim-output
+          if-no-files-found: warn
+          path: |
+            albedo-anim.webp
+            work/preview-*.png
+            work/sheet-*.png
