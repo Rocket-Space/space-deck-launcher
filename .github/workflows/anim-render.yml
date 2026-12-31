@@ -164,7 +164,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ffmpeg -y -loglevel error -framerate "${{ inputs.fps }}" -i work/frames/f-%03d.png -vf "scale=${{ inputs.width }}:${{ inputs.height }}:flags=lanczos" -c:v libwebp_anim -lossless 0 -q "${{ inputs.quality }}" -loop 0 albedo-anim.webp
+          ffmpeg -y -loglevel error -framerate "${{ inputs.fps }}" -i work/frames/f-%03d.png -vf "scale=${{ inputs.width }}:${{ inputs.height }}:flags=lanczos" -c:v libwebp_anim -lossless 0 -quality "${{ inputs.quality }}" -compression_level 6 -preset picture -loop 0 albedo-anim.webp
           ls -lh albedo-anim.webp work/preview-*.png
 
       - name: Upload render output artifact
