@@ -185,6 +185,10 @@ jobs:
             exit 1
           fi
           sha256sum "$APK" > "$APK.sha256"
+          DBG="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$DBG"
+          "$APKSIGNER" verify "$DBG"
+          sha256sum "$DBG" > "$DBG.sha256"
 
       - name: Publish APK to ephemeral draft release
         shell: bash
@@ -193,8 +197,9 @@ jobs:
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          DBG="app/build/outputs/apk/debug/app-debug.apk"
           gh release delete ephemeral-latest --repo "${{ github.repository }}" --yes --cleanup-tag || true
-          gh release create ephemeral-latest --repo "${{ github.repository }}" --draft --title "Ephemeral APK" --notes "Built from a temporary source ZIP by the ephemeral workflow." "$APK" "$APK.sha256"
+          gh release create ephemeral-latest --repo "${{ github.repository }}" --draft --title "Ephemeral APK" --notes "Built from a temporary source ZIP by the ephemeral workflow." "$APK" "$APK.sha256" "$DBG" "$DBG.sha256"
 
   cleanup-runs:
     needs: build
